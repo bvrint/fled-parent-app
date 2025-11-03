@@ -1,0 +1,19 @@
+// Test Phone Numbers Configuration
+// Add these in Firebase Console → Authentication → Sign-in method → Phone
+
+Test Phone Numbers for FLED Parent App:
+
++639123456789 → Code: 123456
++639987654321 → Code: 654321
++639111111111 → Code: 111111
++639222222222 → Code: 222222
+
+Instructions:
+1. Go to Firebase Console
+2. Authentication → Sign-in method
+3. Click on "Phone" provider
+4. Scroll to "Test phone numbers"
+5. Add the phone numbers above with their codes
+6. Save changes
+
+These test numbers will work without SMS billing enabled.

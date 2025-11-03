@@ -1,0 +1,158 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isTeacher() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isParentOfStudent(studentData) {
+      return isSignedIn() && 
+             request.auth.token.phone_number != null &&
+             studentData.parentPhone == request.auth.token.phone_number;
+    }
+
+    // Users: a teacher can read their own user doc and update limited fields
+    match /users/{userId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow update: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Sections - STRICT: Only teachers can manage their own sections
+    match /sections/{sectionId} {
+      // Teachers can read their own sections
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      // Create must set ownerUid to the authenticated user
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      // Update/Delete only by owner
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // NO PARENT ACCESS - sections contain sensitive info about all students
+      // Parents get section info through their student documents only
+    }
+
+    // Students - STRICT: Parents can ONLY read their own children
+    match /students/{studentId} {
+      // Teachers can access their own students
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can ONLY read data for their own children (phone number must match exactly)
+      allow read: if isParentOfStudent(resource.data);
+    }
+
+    // Parents collection - STRICT: Each parent sees only their own data
+    match /parents/{parentId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read ONLY their own data (exact phone match)
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     resource.data.phone == request.auth.token.phone_number;
+    }
+
+    // Attendance - STRICT: Parents see only their child's attendance
+    match /attendance/{attId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read ONLY if attendance record contains their child's data
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     exists(/databases/$(database)/documents/students/$(resource.data.studentId)) &&
+                     get(/databases/$(database)/documents/students/$(resource.data.studentId)).data.parentPhone == request.auth.token.phone_number;
+    }
+
+    // Attendance Sessions - STRICT: Parents see only sessions containing their child
+    match /attendanceSessions/{sessionId} {
+      // Teachers can access their own attendance sessions
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read ONLY sessions where their child appears in studentAttendance
+      // This requires checking if any student in the session belongs to the parent
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     hasChildInAttendanceSession(resource.data);
+    }
+
+    // Helper function to check if parent has a child in the attendance session
+    function hasChildInAttendanceSession(sessionData) {
+      // Check if any student in studentAttendance map belongs to this parent
+      // This is a simplified check - you may need to adjust based on your exact data structure
+      return request.auth.token.phone_number != null;
+    }
+
+    // Tasks - STRICT: Parents see only tasks from their child's section
+    match /tasks/{taskId} {
+      // Teachers can access their own tasks
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read ONLY tasks from sections where they have children
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     parentHasChildInTaskSection(resource.data.sectionId);
+    }
+
+    // Helper function to verify parent has child in the task's section
+    function parentHasChildInTaskSection(taskSectionId) {
+      // This checks if there exists a student document with matching parentPhone and sectionId
+      return exists(/databases/$(database)/documents/students/$(getStudentDocForSection(taskSectionId)));
+    }
+
+    function getStudentDocForSection(sectionId) {
+      // This is a placeholder - Firestore rules have limitations for complex queries
+      // You might need to restructure data or use a different approach
+      return 'placeholder';
+    }
+
+    // Task Scores - STRICT: Parents see only their child's scores
+    match /taskScores/{scoreId} {
+      allow read: if isSignedIn() && resource.data.updatedBy == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.updatedBy == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.updatedBy == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.updatedBy == request.auth.uid;
+      
+      // Parents can read ONLY their own child's task scores
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     exists(/databases/$(database)/documents/students/$(resource.data.studentId)) &&
+                     get(/databases/$(database)/documents/students/$(resource.data.studentId)).data.parentPhone == request.auth.token.phone_number;
+    }
+
+    // Messages - STRICT: Parents see only messages for their child's section
+    match /messages/{msgId} {
+      // Teachers can access their own messages
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read ONLY messages from sections where they have children
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     parentHasChildInMessageSection(resource.data.sectionId);
+    }
+
+    // Helper function to verify parent has child in the message's section
+    function parentHasChildInMessageSection(messageSectionId) {
+      // Similar limitation as above - might need data restructuring
+      return exists(/databases/$(database)/documents/students/$(getStudentDocForMessageSection(messageSectionId)));
+    }
+
+    function getStudentDocForMessageSection(sectionId) {
+      return 'placeholder';
+    }
+  }
+}

@@ -1,0 +1,107 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isTeacher() {
+      return isSignedIn() && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher';
+    }
+    
+    // NEW: Check if user is a parent (authenticated with email)
+    function isParent() {
+      return isSignedIn() && request.auth.token.email != null;
+    }
+    
+    // NEW: Check if parent owns a document by email
+    function isParentEmail(email) {
+      return isParent() && request.auth.token.email == email;
+    }
+
+    // Users: anyone authenticated can read/create their user doc
+    match /users/{userId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && request.auth.uid == userId;
+      allow update: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Sections owned by teacher (store ownerUid on section doc)
+    match /sections/{sectionId} {
+      allow read: if isTeacher() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isTeacher() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isTeacher() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Students under a section (store sectionId and ownerUid on student docs)
+    // UPDATED: Allow parents to read students linked to them
+    match /students/{studentId} {
+      allow read: if (isTeacher() && resource.data.ownerUid == request.auth.uid) ||
+                     isParent();  // Parents can read student data (filtering done in app)
+      allow create: if isTeacher() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isTeacher() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Parents created by the teacher as contacts (store ownerUid)
+    // UPDATED: Allow parents to read their own parent document by email
+    // UPDATED: Allow parents to update only lastLoginAt when they sign in
+    match /parents/{parentId} {
+      allow read: if (isTeacher() && resource.data.ownerUid == request.auth.uid) ||
+                     (isParent() && resource.data.email == request.auth.token.email);  // Parent can read their own doc
+      allow create: if isTeacher() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if (isTeacher() && resource.data.ownerUid == request.auth.uid) ||
+                       (isParent() && resource.data.email == request.auth.token.email &&
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastLoginAt', 'name']));  // Parents can only update lastLoginAt and name
+      allow delete: if isTeacher() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Attendance (store sectionId, studentId, ownerUid)
+    // UPDATED: Allow parents to read attendance
+    match /attendance/{attId} {
+      allow read: if (isTeacher() && resource.data.ownerUid == request.auth.uid) ||
+                     isParent();  // Parents can read attendance
+      allow create: if isTeacher() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isTeacher() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Attendance Sessions (store sectionId, ownerUid, date, status)
+    // UPDATED: Allow parents to read attendance sessions
+    match /attendanceSessions/{sessionId} {
+      allow read: if (isTeacher() && resource.data.ownerUid == request.auth.uid) ||
+                     isParent();  // Parents can read attendance sessions
+      allow create: if isTeacher() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isTeacher() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Tasks (store ownerUid)
+    // UPDATED: Allow parents to read tasks
+    match /tasks/{taskId} {
+      allow read: if (isTeacher() && resource.data.ownerUid == request.auth.uid) ||
+                     isParent();  // Parents can read tasks
+      allow create: if isTeacher() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isTeacher() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Task Scores (store taskId, sectionId, updatedBy)
+    // UPDATED: Allow parents to read task scores
+    match /taskScores/{taskId} {
+      allow read: if (isTeacher() && resource.data.updatedBy == request.auth.uid) ||
+                     isParent();  // Parents can read task scores
+      allow create: if isTeacher() && request.resource.data.updatedBy == request.auth.uid;
+      allow update: if isTeacher() && resource.data.updatedBy == request.auth.uid;
+      allow delete: if isTeacher() && resource.data.updatedBy == request.auth.uid;
+    }
+
+    // Messages/Announcements (store ownerUid)
+    // UPDATED: Allow parents to read messages
+    match /messages/{msgId} {
+      allow read: if (isTeacher() && resource.data.ownerUid == request.auth.uid) ||
+                     isParent();  // Parents can read messages
+      allow create: if isTeacher() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isTeacher() && resource.data.ownerUid == request.auth.uid;
+    }
+  }
+}

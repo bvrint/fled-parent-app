@@ -1,0 +1,137 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isTeacher() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isParentOfStudent(studentData) {
+      return isSignedIn() && 
+             request.auth.token.phone_number != null &&
+             studentData.parentPhone == request.auth.token.phone_number;
+    }
+
+    // Users: a teacher can read their own user doc and update limited fields
+    match /users/{userId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow update: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Sections - Only teachers can manage, parents can read ONLY if they have a child in that section
+    match /sections/{sectionId} {
+      // Teachers can read their own sections
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      // Create must set ownerUid to the authenticated user
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      // Update/Delete only by owner
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read section info ONLY if they have a child in that specific section
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     exists(/databases/$(database)/documents/students/$(getStudentForParent())) &&
+                     get(/databases/$(database)/documents/students/$(getStudentForParent())).data.sectionId == sectionId;
+    }
+    
+    // Helper function to find student document for authenticated parent
+    function getStudentForParent() {
+      return getAfter(/databases/$(database)/documents/students).data().keys()[0];
+    }
+
+    // Students under a section (store sectionId and ownerUid on student docs)
+    match /students/{studentId} {
+      // Teachers can access their own students
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read data for their own children (based on phone number)
+      allow read: if isParentOfStudent(resource.data);
+    }
+
+    // Parents created by the teacher as contacts (store ownerUid)
+    match /parents/{parentId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read their own data (based on phone number)
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     resource.data.phone == request.auth.token.phone_number;
+    }
+
+    // Attendance (store sectionId, studentId, ownerUid)
+    match /attendance/{attId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Attendance Sessions - Parents can ONLY read sessions for their own child's section
+    match /attendanceSessions/{sessionId} {
+      // Teachers can access their own attendance sessions
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can ONLY read attendance sessions for their child's section
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     parentHasChildInSection(resource.data.sectionId);
+    }
+    
+    // Helper function to check if parent has a child in specific section
+    function parentHasChildInSection(sectionId) {
+      return exists(/databases/$(database)/documents/students/$(getStudentIdForParentInSection(sectionId)));
+    }
+    
+    function getStudentIdForParentInSection(sectionId) {
+      // This would need to be implemented based on your data structure
+      // For now, return a placeholder - you'll need to adjust based on your actual data model
+      return 'placeholder';
+    }
+
+    // Tasks - Allow parent access
+    match /tasks/{taskId} {
+      // Teachers can access their own tasks
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read tasks (simplified)
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null;
+    }
+
+    // Task Scores - Allow parent access
+    match /taskScores/{taskId} {
+      allow read: if isSignedIn() && resource.data.updatedBy == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.updatedBy == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.updatedBy == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.updatedBy == request.auth.uid;
+      
+      // Parents can read task scores (simplified)
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null;
+    }
+
+    // Messages/Announcements - Allow parent access
+    match /messages/{msgId} {
+      // Teachers can access their own messages
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can read messages (simplified)
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null;
+    }
+  }
+}

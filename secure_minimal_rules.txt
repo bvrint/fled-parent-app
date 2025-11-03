@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isTeacher() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isParentOfStudent(studentData) {
+      return isSignedIn() && 
+             request.auth.token.phone_number != null &&
+             studentData.parentPhone == request.auth.token.phone_number;
+    }
+
+    // Users: Teachers only
+    match /users/{userId} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow update: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Sections: Teachers only (contains sensitive data about all students)
+    match /sections/{sectionId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Students: STRICT - Parents see ONLY their own children
+    match /students/{studentId} {
+      // Teachers can access their own students
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      // Parents can ONLY read their own children (exact phone match)
+      allow read: if isParentOfStudent(resource.data);
+    }
+
+    // Parents: STRICT - Each parent sees only their own data
+    match /parents/{parentId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      
+      allow read: if isSignedIn() && 
+                     request.auth.token.phone_number != null &&
+                     resource.data.phone == request.auth.token.phone_number;
+    }
+
+    // Attendance: Teachers manage, deny all parent access for now
+    match /attendance/{attId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Attendance Sessions: Teachers manage, deny all parent access for now  
+    match /attendanceSessions/{sessionId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Tasks: Teachers manage, deny all parent access for now
+    match /tasks/{taskId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Task Scores: Teachers manage, deny all parent access for now
+    match /taskScores/{taskId} {
+      allow read: if isSignedIn() && resource.data.updatedBy == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.updatedBy == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.updatedBy == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.updatedBy == request.auth.uid;
+    }
+
+    // Messages: Teachers manage, deny all parent access for now
+    match /messages/{msgId} {
+      allow read: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+    }
+  }
+}
