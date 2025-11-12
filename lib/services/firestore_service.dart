@@ -53,13 +53,18 @@ class FirestoreService {
   // Get teacher information from users collection
   Future<Map<String, dynamic>?> getTeacherInfo(String teacherId) async {
     try {
+      print('👨‍🏫 Fetching teacher document from users collection: $teacherId');
       final teacherDoc = await _firestore
           .collection('users')
           .doc(teacherId)
           .get();
       
       if (teacherDoc.exists) {
-        return teacherDoc.data();
+        var teacherData = teacherDoc.data()!;
+        print('👤 Teacher data: $teacherData');
+        return teacherData;
+      } else {
+        print('⚠️ Teacher document $teacherId does not exist in users collection');
       }
       return null;
     } catch (e) {
@@ -302,6 +307,7 @@ class FirestoreService {
   // Get section information
   Future<Map<String, dynamic>?> getSectionInfo(String sectionId) async {
     try {
+      print('📚 Fetching section document: $sectionId');
       final sectionDoc = await _firestore
           .collection('sections')
           .doc(sectionId)
@@ -310,7 +316,11 @@ class FirestoreService {
       if (sectionDoc.exists) {
         var sectionData = sectionDoc.data()!;
         sectionData['id'] = sectionDoc.id;
+        print('📋 Section fields: ${sectionData.keys.toList()}');
+        print('📋 Section data: $sectionData');
         return sectionData;
+      } else {
+        print('⚠️ Section document $sectionId does not exist');
       }
       
       return null;

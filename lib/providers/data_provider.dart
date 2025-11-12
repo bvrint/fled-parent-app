@@ -186,14 +186,20 @@ class DataProvider extends ChangeNotifier {
   Parent get currentParent {
     final user = FirebaseAuth.instance.currentUser;
     if (user != null) {
-      // Try to get parent name from student data first, then Firebase user
+      // Get parent name from Firebase user's display name or email
       String parentName = user.displayName ?? 'Parent';
       
-      // If we have student data, check if there's a parent name there
-      if (_children.isNotEmpty) {
-        // Look for parentName in the first student's data
-        // This could be from a parent collection or computed from student data
-        parentName = 'Parent'; // Keep simple for now
+      // If displayName is null or empty, try to extract name from email
+      if (parentName == 'Parent' && user.email != null) {
+        // Extract first part of email before @ and capitalize it
+        final emailUsername = user.email!.split('@')[0];
+        // Capitalize first letter and replace dots/underscores with spaces
+        parentName = emailUsername
+            .split(RegExp(r'[._]'))
+            .map((word) => word.isNotEmpty 
+                ? '${word[0].toUpperCase()}${word.substring(1).toLowerCase()}'
+                : '')
+            .join(' ');
       }
       
       return Parent(
@@ -325,8 +331,49 @@ class DataProvider extends ChangeNotifier {
 
   // Initialize with student stream (for Google OAuth) - REAL-TIME UPDATES
   void initializeWithStudentStream(Stream<List<DocumentSnapshot>> studentStream, {required String parentEmail}) async {
-    if (_childrenSubscription != null) {
-      print('⚠️ Children stream already initialized');
+    // Check if this is a different user logging in
+    if (_parentEmail != null && _parentEmail != parentEmail) {
+      print('🔄 Different user detected! Old: $_parentEmail, New: $parentEmail');
+      print('🧹 Clearing old user data...');
+      
+      // Cancel existing subscriptions
+      await _childrenSubscription?.cancel();
+      _attendanceSubscriptions.values.forEach((sub) => sub.cancel());
+      _taskSubscriptions.values.forEach((sub) => sub.cancel());
+      _messageSubscriptions.values.forEach((sub) => sub.cancel());
+      
+      // Clear all subscriptions maps
+      _attendanceSubscriptions.clear();
+      _taskSubscriptions.clear();
+      _messageSubscriptions.clear();
+      _childrenSubscription = null;
+      
+      // Clear all data
+      _children.clear();
+      _attendanceCache.clear();
+      _tasksCache.clear();
+      _messagesCache.clear();
+      _quarterGradesCache.clear();
+      
+      // Reset initial load flags
+      _isTasksInitialLoad.clear();
+      _isAttendanceInitialLoad.clear();
+      _isMessagesInitialLoad.clear();
+      _isStudentsInitialLoad = true;
+      
+      // Clear tracking data
+      _previousTasksCount.clear();
+      _previousAttendanceCount.clear();
+      _previousMessagesCount.clear();
+      _previousTaskScores.clear();
+      
+      // Reset state
+      _isInitialized = false;
+      
+      print('✅ Old user data cleared successfully');
+      notifyListeners();
+    } else if (_childrenSubscription != null) {
+      print('⚠️ Children stream already initialized for same user');
       return;
     }
 
@@ -340,7 +387,7 @@ class DataProvider extends ChangeNotifier {
     // Store parent email for read status tracking
     _parentEmail = parentEmail;
 
-    print('🔍 Setting up real-time student stream...');
+    print('🔍 Setting up real-time student stream for: $parentEmail');
 
     _childrenSubscription = studentStream.listen(
       (studentDocs) async {
@@ -428,27 +475,36 @@ class DataProvider extends ChangeNotifier {
       String sectionId = data['sectionId'] ?? '';
       String grade = data['grade'] ?? '';
       
-      // Fetch section and teacher info if not already in data
-      String sectionName = data['sectionName'] ?? '';
-      String teacherName = data['teacherName'] ?? '';
+      // ALWAYS fetch section and teacher info (ignore cached data in student doc)
+      String sectionName = '';
+      String teacherName = '';
       
-      if (sectionId.isNotEmpty && (sectionName.isEmpty || teacherName.isEmpty)) {
+      if (sectionId.isNotEmpty) {
         // Enrich data with section and teacher info
-        print('🔍 Enriching student data for ${studentName} with section info...');
+        print('🔍 Enriching student data for ${studentName} (sectionId: $sectionId)...');
         final sectionInfo = await _firestoreService?.getSectionInfo(sectionId);
         if (sectionInfo != null) {
-          sectionName = sectionInfo['name'] ?? 'N/A';
+          print('📋 Section document fields: ${sectionInfo.keys.toList()}');
+          sectionName = sectionInfo['name'] ?? '';
           grade = sectionInfo['grade'] ?? grade;
           
-          // Get teacher info
-          String teacherId = sectionInfo['teacherId'] ?? '';
+          // Get teacher info - try multiple field names
+          String teacherId = sectionInfo['teacherId'] ?? sectionInfo['ownerUid'] ?? '';
+          print('👨‍🏫 Looking for teacher with ID: $teacherId');
           if (teacherId.isNotEmpty) {
             final teacherInfo = await _firestoreService?.getTeacherInfo(teacherId);
             if (teacherInfo != null) {
-              teacherName = teacherInfo['name'] ?? 'N/A';
+              teacherName = teacherInfo['name'] ?? '';
+              print('   ✅ Found teacher: $teacherName');
+            } else {
+              print('   ❌ No teacher document found for ID: $teacherId');
             }
+          } else {
+            print('   ⚠️ No teacherId or ownerUid in section document');
           }
           print('   ✅ Enriched: Section: $sectionName, Teacher: $teacherName');
+        } else {
+          print('   ❌ Section document not found or permission denied');
         }
       }
       

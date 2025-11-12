@@ -167,61 +167,110 @@ class GoogleSignInService {
       
       if (!parentDoc.exists) {
         print('⚠️ Parent document not found with normalized ID: $parentId');
-        print('🔄 Trying legacy query method...');
+        print('🔄 Trying multiple query methods...');
         
-        final QuerySnapshot parentQuerySnapshot = await _firestore
+        // Method 1: Query by email field
+        QuerySnapshot parentQuerySnapshot = await _firestore
             .collection('parents')
             .where('email', isEqualTo: user.email)
             .limit(1)
             .get();
 
-        if (parentQuerySnapshot.docs.isEmpty) {
+        if (parentQuerySnapshot.docs.isNotEmpty) {
+          parentDoc = parentQuerySnapshot.docs.first;
+          print('✅ Found parent document by email query: ${parentDoc.id}');
+        } else {
+          // Method 2: Try base64 encoded email (some systems use this)
+          try {
+            final base64Email = base64.encode(utf8.encode(user.email!));
+            final base64Doc = await _firestore
+                .collection('parents')
+                .doc(base64Email)
+                .get();
+            
+            if (base64Doc.exists) {
+              parentDoc = base64Doc;
+              print('✅ Found parent document with base64 ID: ${base64Doc.id}');
+            }
+          } catch (e) {
+            print('⚠️ Base64 lookup failed: $e');
+          }
+        }
+
+        if (parentDoc == null || !parentDoc.exists) {
           print('❌ No parent document found for ${user.email}');
-          return <DocumentSnapshot>[];
-        }
-
-        final oldDoc = parentQuerySnapshot.docs.first;
-        print('✅ Found legacy parent document: ${oldDoc.id}');
-        
-        // Migrate to normalized structure
-        try {
-          final oldData = oldDoc.data() as Map<String, dynamic>;
-          await _firestore.collection('parents').doc(parentId).set({
-            ...oldData,
-            'migratedFrom': oldDoc.id,
-            'migratedAt': FieldValue.serverTimestamp(),
-          });
-          print('✅ Successfully migrated parent document to ID: $parentId');
+          print('📝 Will still try to query students by parentEmail directly...');
+        } else {
+          // Found old document - optionally migrate it to new normalized ID structure
+          print('✅ Found legacy parent document: ${parentDoc.id}');
           
-          parentDoc = await _firestore.collection('parents').doc(parentId).get();
-        } catch (migrationError) {
-          print('❌ Migration failed: $migrationError');
-          parentDoc = oldDoc;
+          try {
+            final oldData = parentDoc.data() as Map<String, dynamic>?;
+            if (oldData != null) {
+              await _firestore.collection('parents').doc(parentId).set({
+                ...oldData,
+                'migratedFrom': parentDoc.id,
+                'migratedAt': FieldValue.serverTimestamp(),
+              });
+              print('✅ Successfully migrated parent document to ID: $parentId');
+              
+              parentDoc = await _firestore.collection('parents').doc(parentId).get();
+            }
+          } catch (migrationError) {
+            print('⚠️ Migration failed (using original doc): $migrationError');
+            // Continue using the original document
+          }
         }
       }
 
-      // Get linkedStudentIds from parent document
-      final parentData = parentDoc.data() as Map<String, dynamic>;
-      final List<dynamic> linkedStudentIds = parentData['linkedStudentIds'] ?? [];
-
-      print('🔄 Real-time update: Found ${linkedStudentIds.length} linked students');
-
-      if (linkedStudentIds.isEmpty) {
-        return <DocumentSnapshot>[];
+      // Get linkedStudentIds from parent document (if it exists)
+      List<dynamic> linkedStudentIds = [];
+      if (parentDoc != null && parentDoc.exists) {
+        final parentData = parentDoc.data() as Map<String, dynamic>?;
+        linkedStudentIds = parentData?['linkedStudentIds'] ?? [];
+        print('🔄 Real-time update: Found ${linkedStudentIds.length} linked students in parent doc');
+      } else {
+        print('⚠️ No parent document - will rely on parentEmail query only');
       }
 
-      // Fetch all student documents
+      // Also query students collection directly by parentEmail (for students created by teachers)
       List<DocumentSnapshot> students = [];
-      for (String studentId in linkedStudentIds) {
-        final studentDoc = await _firestore
+      
+      // Method 1: Get students from linkedStudentIds (if parent doc exists)
+      if (linkedStudentIds.isNotEmpty) {
+        for (String studentId in linkedStudentIds) {
+          final studentDoc = await _firestore
+              .collection('students')
+              .doc(studentId)
+              .get();
+          
+          if (studentDoc.exists) {
+            students.add(studentDoc);
+            print('   ✅ Fetched student from linkedIds: ${studentDoc.id} - ${studentDoc.get('name')}');
+          }
+        }
+      }
+      
+      // Method 2: ALSO query students collection by parentEmail (for teacher-created students)
+      try {
+        final studentsByEmailQuery = await _firestore
             .collection('students')
-            .doc(studentId)
+            .where('parentEmail', isEqualTo: user.email)
             .get();
         
-        if (studentDoc.exists) {
-          students.add(studentDoc);
-          print('   ✅ Fetched student: ${studentDoc.id} - ${studentDoc.get('name')}');
+        if (studentsByEmailQuery.docs.isNotEmpty) {
+          print('🔍 Found ${studentsByEmailQuery.docs.length} students by parentEmail query');
+          
+          // Add students that aren't already in the list
+          for (var doc in studentsByEmailQuery.docs) {
+            if (!students.any((s) => s.id == doc.id)) {
+              students.add(doc);
+              print('   ✅ Added student from parentEmail query: ${doc.id} - ${doc.get('name')}');
+            }
+          }
         }
+      } catch (e) {
+        print('⚠️ Error querying students by parentEmail: $e');
       }
 
       print('✅ Total students in stream: ${students.length}');

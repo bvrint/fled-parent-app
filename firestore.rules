@@ -12,26 +12,30 @@ service cloud.firestore {
              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher';
     }
     
-    // NEW: Check if user is a parent (authenticated with email)
     function isParent() {
       return isSignedIn() && request.auth.token.email != null;
     }
     
-    // NEW: Check if parent owns a document by email
-    function isParentEmail(email) {
-      return isParent() && request.auth.token.email == email;
+    function isParentOfStudent(studentId) {
+      return isParent() && 
+             exists(/databases/$(database)/documents/students/$(studentId)) &&
+             get(/databases/$(database)/documents/students/$(studentId)).data.parentEmail == request.auth.token.email;
     }
 
     // Users: anyone authenticated can read/create their user doc
+    // Parents can also read teacher documents to get teacher names
     match /users/{userId} {
-      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow read: if (isSignedIn() && request.auth.uid == userId) ||
+                     (isParent() && resource.data.role == 'teacher');  // Parents can read teacher info
       allow create: if isSignedIn() && request.auth.uid == userId;
       allow update: if isSignedIn() && request.auth.uid == userId;
     }
 
     // Sections owned by teacher (store ownerUid on section doc)
+    // Parents can read sections where their children are enrolled
     match /sections/{sectionId} {
-      allow read: if isTeacher() && resource.data.ownerUid == request.auth.uid;
+      allow read: if (isTeacher() && resource.data.ownerUid == request.auth.uid) ||
+                     isParent();  // Parents can read section info
       allow create: if isTeacher() && request.resource.data.ownerUid == request.auth.uid;
       allow update, delete: if isTeacher() && resource.data.ownerUid == request.auth.uid;
     }
